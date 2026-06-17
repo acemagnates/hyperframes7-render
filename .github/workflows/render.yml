@@ -1,0 +1,88 @@
+name: Render HyperFrames
+
+on:
+  workflow_dispatch:
+    inputs:
+      render_name:
+        description: "Name for the render artifact"
+        required: false
+        default: "hyperframes-render"
+      render_command:
+        description: "Render command to run"
+        required: false
+        default: "npm run render"
+  push:
+    branches:
+      - main
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      RENDER_NAME: ${{ github.event.inputs.render_name || 'hyperframes-render' }}
+      RENDER_COMMAND: ${{ github.event.inputs.render_command || 'npm run render' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            pnpm-lock.yaml
+            yarn.lock
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f package-lock.json ]]; then
+            npm ci
+          elif [[ -f pnpm-lock.yaml ]]; then
+            corepack enable
+            pnpm install --frozen-lockfile
+          elif [[ -f yarn.lock ]]; then
+            corepack enable
+            yarn install --frozen-lockfile
+          else
+            npm install
+          fi
+
+      - name: Install browser dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f playwright.config.ts || -f playwright.config.js || -f playwright.config.mjs || -f playwright.config.cjs ]] || { [[ -f package.json ]] && grep -qi "playwright" package.json; }; then
+            npx playwright install --with-deps chromium
+          fi
+
+      - name: Render
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -f package.json ]]; then
+            echo "package.json is missing; add renderable project files to the mirror before running this workflow." >&2
+            exit 1
+          fi
+          eval "$RENDER_COMMAND"
+
+      - name: Upload render artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event.inputs.render_name || 'hyperframes-render' }}
+          if-no-files-found: warn
+          path: |
+            dist/
+            out/
+            output/
+            renders/
+            rendered/
+            videos/
+            exports/
